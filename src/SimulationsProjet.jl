@@ -42,6 +42,7 @@ module SimulationsProjet
     const RESULTATS = Dict{Tuple{String, String}, DataFrame}()
 
     function calculer_resultats(;seed = nothing)
+        print("Simulation en cours ...")
         for nom_modele in NOMS_MODELES, nom_poids in NOMS_POIDS
             RESULTATS[(nom_modele, nom_poids)] = classement_stats(rand(NB_RUN_DEFAULT, OPTION_MODELES[nom_modele], OPTION_POIDS[nom_poids]; seed = seed))
         end
