@@ -29,6 +29,25 @@ Pour lancer l'interface WGLMakie, exécutez la ligne `serveur = launch()` du fic
 
 Les simulations sont réparties sur plusieurs cœurs si Julia est lancé avec plusieurs threads : `julia -t auto` (ou réglage « Julia: Num Threads » à `auto` dans VS Code). Avec une `seed`, les résultats sont les mêmes tant que le nombre de threads ne change pas.
 
+## Compte rendu (KaimonSlate)
+
+Le compte rendu est le notebook [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl) `rapport/compte_rendu.jl` (Julia 1.12 ou plus).
+
+Une seule fois :
+
+1. Installer Slate : dans le REPL Julia, `] app add KaimonSlate`
+2. Installer les dépendances du projet : `julia --project -e "using Pkg; Pkg.instantiate()"`
+
+Puis, dans le dossier du projet :
+
+```
+slate -t auto -- rapport/compte_rendu.jl
+```
+
+Sous Windows : `~/.julia/bin/slate.bat -t auto -- rapport/compte_rendu.jl`.
+
+Le notebook s'ouvre dans le navigateur (sinon aller sur http://127.0.0.1:8765/). `-t auto` donne plusieurs threads à Julia, sinon la page peut se couper pendant les simulations. Il faut laisser le terminal ouvert.
+
 ## Modèles
 
 | Modèle | Idée | Paramètres par défaut |
