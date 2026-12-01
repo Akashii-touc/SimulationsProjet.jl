@@ -17,7 +17,7 @@ Le notebook est fait avec [KaimonSlate](https://github.com/kahliburke/KaimonSlat
 
 1. Installer Slate (une seule fois) : dans le REPL Julia, `] app add KaimonSlate`
 2. Dans le dossier du projet, installer les dépendances : `julia --project -e "using Pkg; Pkg.instantiate()"`
-3. Lancer `slate rapport/compte_rendu.jl` (sous Windows, `~/.julia/bin/slate.bat`), le notebook s'ouvre dans le navigateur
+3. Lancer `slate -t auto -- rapport/compte_rendu.jl` (sous Windows, `~/.julia/bin/slate.bat`), le notebook s'ouvre dans le navigateur. `-t auto` donne plusieurs threads à Julia, sinon la page peut se couper pendant les simulations. Il faut laisser le terminal ouvert.
 
 Le notebook utilise directement le projet qui le contient (`Project.toml` à la racine), donc le code est toujours celui de cette version du dépôt. Slate est réactif : quand on modifie une cellule, les cellules qui en dépendent sont relancées toutes seules.
 
