@@ -36,7 +36,7 @@ Le compte rendu est le notebook [KaimonSlate](https://github.com/kahliburke/Kaim
 Une seule fois :
 
 1. Installer Slate : dans le REPL Julia, `] app add KaimonSlate`
-2. Installer les dépendances du projet : `julia --project -e "using Pkg; Pkg.instantiate()"`
+2. Installer les dépendances du projet : `julia --project -e "import Pkg; Pkg.instantiate()"`
 
 Puis, dans le dossier du projet :
 
