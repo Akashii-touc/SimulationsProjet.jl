@@ -41,12 +41,12 @@ Une seule fois :
 Puis, dans le dossier du projet :
 
 ```
-slate -t auto -- rapport/compte_rendu.jl
+slate -t auto,2 -- rapport/compte_rendu.jl
 ```
 
-Sous Windows : `~/.julia/bin/slate.bat -t auto -- rapport/compte_rendu.jl`.
+Sous Windows : `~/.julia/bin/slate.bat -t "auto,2" -- rapport/compte_rendu.jl` (les guillemets sont obligatoires, sinon la virgule coupe l'option).
 
-Le notebook s'ouvre dans le navigateur (sinon aller sur http://127.0.0.1:8765/). `-t auto` donne plusieurs threads à Julia, sinon la page peut se couper pendant les simulations. Il faut laisser le terminal ouvert.
+Le notebook s'ouvre dans le navigateur (sinon aller sur http://127.0.0.1:8765/). `-t auto,2` donne plusieurs threads au calcul et en garde 2 pour le serveur de Slate, sinon la page peut se couper pendant les simulations. Il faut laisser le terminal ouvert.
 
 ## Modèles
 
