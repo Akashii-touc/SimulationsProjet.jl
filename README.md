@@ -44,7 +44,11 @@ Puis, dans le dossier du projet :
 slate -t auto,2 -- rapport/compte_rendu.jl
 ```
 
-Sous Windows : `~/.julia/bin/slate.bat -t "auto,2" -- rapport/compte_rendu.jl` (les guillemets sont obligatoires, sinon la virgule coupe l'option).
+Sous Windows, `slate.bat` coupe l'option `auto,2` à la virgule (même entre guillemets). On donne donc les threads avec une variable d'environnement, dans PowerShell :
+
+```powershell
+$env:JULIA_NUM_THREADS = "auto,2"; ~/.julia/bin/slate.bat rapport/compte_rendu.jl
+```
 
 Le notebook s'ouvre dans le navigateur (sinon aller sur http://127.0.0.1:8765/). `-t auto,2` donne plusieurs threads au calcul et en garde 2 pour le serveur de Slate, sinon la page peut se couper pendant les simulations. Il faut laisser le terminal ouvert.
 
