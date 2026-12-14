@@ -1,42 +1,21 @@
-try; import KaimonSlate; catch; error("This is a Kaimon Slate notebook — running it as plain Julia needs the KaimonSlate runtime in this environment. Add it with `import Pkg; Pkg.add(\"KaimonSlate\")`, or open it in Kaimon Slate."); end; KaimonSlate.standalone!(@__MODULE__; dir=@__DIR__)
+try; import KaimonSlate; catch; error("This is a Kaimon Slate notebook - running it as plain Julia needs the KaimonSlate runtime in this environment. Add it with `import Pkg; Pkg.add(\"KaimonSlate\")`, or open it in Kaimon Slate."); end; KaimonSlate.standalone!(@__MODULE__; dir=@__DIR__)
 
 #%% md id=titre
 @md"""
 # Projet : simulation de la Ligue des champions
 
-Dans ce projet, on a voulu savoir quelles sont les chances de chaque club de gagner la Ligue des champions (ou d'aller en huitièmes, en quarts, etc.).
+Dans ce projet, nous cherchons à estimer les chances de qualification et de victoire des 36 clubs engagés en Ligue des champions. Pour cela, nous simulons l'ensemble de la compétition : les huit journées de la phase de ligue, puis les rencontres à élimination directe.
 
-Pour ça, on simule toute la compétition (phase de ligue + phase finale) 10 000 fois sur ordinateur, avec des scores tirés au hasard. Ensuite on compte : si un club gagne dans 2 000 simulations sur 10 000, on dit qu'il a 20 % de chances de gagner. C'est la méthode de Monte-Carlo.
-"""
-
-#%% md id=lancement
-@md"""
-### Comment lancer le notebook
-
-Le notebook est fait avec [KaimonSlate](https://github.com/kahliburke/KaimonSlate.jl) (Julia 1.12 ou plus).
-
-1. Installer Slate (une seule fois) : dans le REPL Julia, `] app add KaimonSlate`
-2. Dans le dossier du projet, installer les dépendances : `julia --project -e "using Pkg; Pkg.instantiate()"`
-3. Lancer `slate -t auto,2 -- rapport/compte_rendu.jl`, le notebook s'ouvre dans le navigateur. `-t auto,2` donne plusieurs threads au calcul et en garde 2 pour le serveur de Slate, sinon la page peut se couper pendant les simulations. Il faut laisser le terminal ouvert.
-
-Sous Windows, `slate.bat` coupe l'option `auto,2` à la virgule. On donne donc les threads avec une variable d'environnement, dans PowerShell : `$env:JULIA_NUM_THREADS = "auto,2"; ~/.julia/bin/slate.bat rapport/compte_rendu.jl`
-
-Le notebook utilise directement le projet qui le contient (`Project.toml` à la racine), donc le code est toujours celui de cette version du dépôt. Slate est réactif : quand on modifie une cellule, les cellules qui en dépendent sont relancées toutes seules.
-
-La première fois c'est long (compilation des paquets). Ensuite, toutes les simulations du notebook prennent environ une minute.
+Une simulation produit un scénario complet à partir de scores aléatoires. En répétant l'expérience 10 000 fois et en comptant la fréquence à laquelle un événement se produit, nous obtenons une estimation de Monte-Carlo de sa probabilité. Par exemple, si un club gagne 2 000 simulations sur 10 000, sa probabilité estimée de victoire est de 20%. Cette estimation dépend toutefois des hypothèses du modèle et comporte une incertitude liée au nombre fini de simulations.
 """
 
 #%% md id=chargement_titre
 @md"""
-## 1. On charge le projet
+## 1. Chargement du projet
 """
 
 #%% code id=chargement
-using SimulationsProjet, DataFrames, CairoMakie, Base64
-CairoMakie.activate!(type = "png")
-
-# Slate n'affiche pas les figures Makie directement : on les transforme en image
-afficher(fig) = HTML("<img src='data:image/png;base64,$(base64encode(io -> show(io, MIME("image/png"), fig)))'>")
+using SimulationsProjet, DataFrames
 
 N = 10000 # nombre de simulations
 
@@ -44,10 +23,12 @@ N = 10000 # nombre de simulations
 @md"""
 ## 2. Les données
 
-On a récupéré trois fichiers :
+Le simulateur lit trois fichiers :
 - `classement_club.csv` : pour les 36 clubs, les coefficients UEFA (celui du club et celui de son pays) et le classement Elo
 - `matchs.csv` : le calendrier des 8 journées de la phase de ligue
 - `tirs_au_but.csv` : les séances de tirs au but de chaque club, avec le nombre de tirs tentés et réussis
+
+Les données décrivent une édition précise de la compétition. Les simulations conservent son calendrier et les clubs fournis dans les fichiers : elles ne prédisent donc pas une édition future avec une composition ou un calendrier différents.
 """
 
 #%% code id=classement
@@ -65,33 +46,37 @@ first(STATS_TAB, 5)
 
 Chaque club a un poids $w$ : plus il est grand, plus le club est fort. On a deux façons de le calculer, et dans les deux cas **le poids évolue pendant la compétition** selon les résultats du club.
 
-**1. Avec les coefficients UEFA (par défaut).** Au départ, on compte surtout le coefficient du club (80 %) et un peu celui du pays (20 %) :
+**1. Avec les coefficients UEFA (par défaut).** Un coefficient UEFA résume les résultats obtenus dans les compétitions européennes. Le coefficient de club porte sur les performances du club sur plusieurs saisons. Le coefficient d'association résume les résultats des clubs du même pays. Les coefficients sportifs sont calculés sur une période de cinq saisons et servent notamment au classement des clubs et des associations par l'UEFA. [La méthode du coefficient de club](https://www.uefa.com/nationalassociations/uefarankings/club/) et [celle du coefficient d'association](https://www.uefa.com/nationalassociations/uefarankings/country/) sont définies par l'UEFA.
+
+Dans notre simulateur, ces deux valeurs sont combinées avec des poids choisis pour le projet : 80% pour le club et 20% pour son pays. **Cette moyenne pondérée est notre construction, pas la formule officielle utilisée par l'UEFA pour calculer le coefficient d'un club.**
 
 $$F = 0.8 \times \text{Coeff}_\text{club} + 0.2 \times \text{Coeff}_\text{pays}$$
 
-Puis on ramène ça autour de 0, pour que les poids restent petits :
+On centre ensuite les forces et on les divise par leur étendue afin de construire des poids initiaux de faible amplitude :
 
 $$w = \frac{F - \overline{F}}{\max F - \min F}$$
 
-Ensuite, comme pour le vrai coefficient UEFA, chaque match rapporte des points : 2 pour une victoire, 1 pour un nul, 0 pour une défaite. Un point fait monter le poids de
+Après chaque match, le poids évolue selon le résultat : une victoire rapporte deux unités, un nul une unité et une défaite aucune. Le gain est ajusté en fonction du pays du club. Un point fait monter le poids de
 
 $$g = \frac{0.8 + 0.2 / n_\text{pays}}{\max F - \min F}$$
 
-où $n_\text{pays}$ est le nombre de clubs du même pays (le coefficient du pays est partagé entre ses clubs). Il y a aussi des bonus : à la fin de la phase de ligue, le club classé $r$ (pour $r \le 24$) gagne $0.25 \times (25 - r)$ points, et chaque qualification pour les huitièmes, les quarts, les demies ou la finale rapporte 1,5 point.
+où $n_\text{pays}$ est le nombre de clubs du même pays. Le code ajoute aussi un bonus de classement aux 24 premiers à la fin de la phase de ligue, puis un bonus à chaque qualification en huitièmes, quarts, demi-finales ou finale. Ces coefficients sont des choix de modélisation : ils ne sont pas estimés à partir d'une série historique de matchs.
 
-**2. Avec le classement Elo.** Le poids vaut $w = \text{Elo} / 400$. Après chaque match, on applique la formule Elo classique :
+**2. Avec le classement Elo.** Le poids initial vaut $w = \text{Elo} / 400$. Après chaque match, le code actualise les notes avec la formule Elo :
 
-$$E_A = \frac{1}{1 + 10^{(\text{Elo}_B - \text{Elo}_A)/400}}, \qquad \text{Elo}_A \leftarrow \text{Elo}_A + 40 \times (S_A - E_A)$$
+$$\text{Elo}_A = \text{Elo}_A + 40 \times (S_A - E_A) \qquad \text{avec} \quad E_A = \frac{1}{1 + 10^{(\text{Elo}_B - \text{Elo}_A)/400}}$$
 
-où $S_A$ vaut 1 si $A$ gagne, 0,5 en cas de nul et 0 si $A$ perd. Un club qui bat un adversaire plus fort gagne beaucoup de points, un club qui bat un adversaire plus faible en gagne peu. Il n'y a pas de bonus.
+où $S_A$ vaut 1 si $A$ gagne, 0.5 en cas de nul et 0 si $A$ perd. Elo est un système de classement dynamique : avant le match, $E_A$ est le score attendu de $A$ compte tenu de l'écart de notes. Après le match, la note augmente si le résultat dépasse cette attente et diminue s'il lui est inférieur. Un club qui bat un adversaire mieux noté gagne donc davantage de points qu'en battant un adversaire moins bien noté. Le facteur 400 fixe l'échelle de comparaison et $K = 40$ règle l'amplitude des mises à jour dans notre projet (Elo, 1978).
+
+Dans cette formule, $E_A$ est un **score attendu** - la probabilité de victoire plus la moitié de la probabilité de nul - et non directement la probabilité de gagner le match de football. Le classement Elo du fichier sert de valeur initiale. Nous l'actualisons ensuite nous-mêmes à partir des résultats simulés. Il n'y a pas de bonus de parcours.
 
 ### Les tirs au but
 
-Pour chaque club, on regarde combien de tirs au but il a réussis. Mais certains clubs ont tiré très peu de fois, et ça ne suffit pas pour se faire une idée. On mélange donc avec 75 %, qui est à peu près la moyenne :
+Pour chaque club, on estime la probabilité de réussir un tir au but à partir des tirs réussis et tentés. Comme certains clubs ont peu d'observations, on rapproche leur taux de la valeur de référence 75% :
 
 $$p = \frac{\text{réussis} + 0.75 \times 100}{\text{tentés} + 100}$$
 
-C'est comme si chaque club avait déjà tiré 100 tirs au but « moyens ». Un club qui a tiré beaucoup de fois s'éloigne un peu de 75 %, un club qui a peu tiré reste proche de 75 %. Par exemple, Arsenal (53 réussis sur 63) a $p \approx 78{,}5\ \%$ et le Bayern (43 sur 55) a $p \approx 76{,}1\ \%$.
+Cela revient à ajouter 100 tirs fictifs réussis à 75%. Un club avec peu d'observations reste donc proche de 75%, tandis qu'un taux observé sur davantage de tirs pèse plus dans l'estimation. Cette régularisation est une hypothèse simple. L'incertitude sur $p$ n'est pas propagée dans les simulations.
 
 Pendant la séance, chaque équipe tire 5 fois (chaque tir est réussi avec la probabilité $p$), puis on passe à la mort subite tant qu'il y a égalité.
 """
@@ -100,25 +85,27 @@ Pendant la séance, chaque équipe tire 5 fois (chaque tir est réussi avec la p
 @md raw"""
 ## 3. Comment on tire les scores
 
-Pour un match entre $A$ (à domicile) et $B$, on calcule d'abord la différence de force $\Delta = w_A - w_B$, puis le nombre moyen de buts de chaque équipe :
+Pour un match entre $A$ (équipe à domicile) et $B$ (équipe à l'extérieur), on calcule d'abord la différence de force $\Delta = w_A - w_B$, puis le nombre moyen de buts de chaque équipe :
 
 $$\lambda_A = \mu \times 1.2 \times e^{\Delta}, \qquad \lambda_B = \mu \times e^{-\Delta}$$
 
-- plus $A$ est fort par rapport à $B$, plus $\lambda_A$ est grand ;
-- le $1.2$ donne un petit avantage à l'équipe qui joue à domicile (il n'y en a pas en finale, qui se joue sur terrain neutre) ;
-- $\mu$ règle le nombre de buts. On l'a choisi pour avoir environ 3 buts par match, comme en vrai en Ligue des champions ;
-- pour une prolongation (30 minutes), on multiplie les deux moyennes par $1/3$.
+- plus $A$ est fort par rapport à $B$, plus $\lambda_A$ est grand;
+- le $1.2$ donne un petit avantage à l'équipe qui joue à domicile (il n'y en a pas en finale car le match se joue sur terrain neutre);
+- $\mu$ règle le nombre de buts. On l'a choisi pour avoir environ 3 buts par match, comme en vrai en Ligue des champions;
+- pour une prolongation (30 minutes soit 1/3 du temps d'un match), on multiplie les deux moyennes par $1/3$.
 
-On a ensuite testé 4 façons (4 modèles) de tirer les scores à partir de $\lambda_A$ et $\lambda_B$ :
+Nous comparons quatre mécanismes de génération des scores à partir de $\lambda_A$ et $\lambda_B$ :
 
-| Modèle | Idée | Paramètres |
+| Modèle | Hypothèse | Paramètres par défaut |
 |---|---|---|
-| Poisson | les buts de chaque équipe suivent une loi de Poisson, chacun de son côté | μ = 1.25 |
-| Poisson bivariée | pareil, plus des buts « en commun » aux deux équipes, d'autant plus nombreux que les équipes sont proches (plus de matchs serrés) | μ = 1, λ commun = 0.4 |
-| Binomiale négative | même moyenne que Poisson, mais les scores varient plus | μ = 1.25, p = 0.8 |
-| Dixon-Coles | Poisson, mais corrigé sur les petits scores (0-0, 1-0, 0-1, 1-1), que Poisson ne prévoit pas assez bien | μ = 1.25, ρ = -0.1 |
+| Poisson | Les buts des deux équipes sont indépendants et suivent chacun une loi de Poisson | μ = 1,25 |
+| Poisson bivariée | Une composante commune peut augmenter les deux scores. Son intensité diminue lorsque l'écart de force augmente | μ = 1, λ commun = 0,4 |
+| Binomiale négative | Même moyenne paramétrée que le modèle de Poisson, avec une dispersion plus forte | μ = 1,25, p = 0,8 |
+| Dixon-Coles | Une correction $\tau$ modifie les probabilités des scores 0-0, 1-0, 0-1 et 1-1 | μ = 1,25, ρ = -0,1 |
 
-Rappel, la loi de Poisson : $P(X = k) = \dfrac{\lambda^k e^{-\lambda}}{k!}$
+Le nom Dixon-Coles renvoie à une famille de modèles de scores de football. Ici, le code reprend la correction des petits scores avec une valeur fixe de $\rho$. Il n'estime pas les paramètres par maximum de vraisemblance comme dans l'article d'origine [Dixon et Coles (1997)](https://doi.org/10.1111/1467-9876.00065). Les modèles de Poisson pour les scores de football ont notamment été étudiés par [Maher (1982)](https://doi.org/10.1111/j.1467-9574.1982.tb00782.x), et les modèles bivariés par [Karlis et Ntzoufras (2003)](https://doi.org/10.1111/1467-9884.00366).
+
+Pour une variable $X$ suivant une loi de Poisson de paramètre $\lambda$, la probabilité d'observer $k$ buts est $P(X = k) = \dfrac{\lambda^k e^{-\lambda}}{k!}$.
 """
 
 #%% md id=simulation
@@ -126,7 +113,7 @@ Rappel, la loi de Poisson : $P(X = k) = \dfrac{\lambda^k e^{-\lambda}}{k!}$
 ## 4. Comment se passe une simulation
 
 1. **Phase de ligue :** on joue les 8 journées du calendrier. Une victoire rapporte 3 points, un nul 1 point. Les poids des clubs évoluent après chaque match.
-2. **Classement :** on classe aux points, puis à la différence de buts, puis aux buts marqués. Les 8 premiers vont directement en huitièmes, les places 9 à 24 passent par un barrage, les 12 derniers sont éliminés.
+2. **Classement :** le code départage les clubs par les points, la différence de buts, puis les buts marqués. Les 8 premiers vont directement en huitièmes, les places 9 à 24 passent par un barrage, les 12 derniers sont éliminés. Si ces trois critères sont encore égaux, le code ne met pas en œuvre tous les critères officiels et l'ordre résiduel dépend de l'ordre des équipes dans le dictionnaire Julia.
 3. **Tableau final :** comme dans le vrai règlement, le tableau est fixé à l'avance et coupé en deux moitiés (voie argent et voie bleue). Pour chaque paire de places (1-2, 3-4, …, 23-24), on tire au sort quel club va de chaque côté. Les deux vainqueurs des moitiés se retrouvent en finale.
 4. **Phase finale :** barrages, huitièmes, quarts et demies en aller-retour, le match retour chez le club le mieux classé. En cas d'égalité sur les deux matchs, il y a une prolongation puis des tirs au but. La finale se joue en un seul match.
 """
@@ -136,59 +123,99 @@ Rappel, la loi de Poisson : $P(X = k) = \dfrac{\lambda^k e^{-\lambda}}{k!}$
 ## 5. Résultats (modèle de Dixon-Coles, poids UEFA)
 """
 
+#%% md id=interface_intro
+@md"""
+### Explorer les résultats
+
+On utilise ici l'interface déjà présente dans `src/interface.jl`. Elle permet de choisir le modèle, la force des clubs, l'affichage et l'étape à observer. Le tableau ou le graphique se met à jour selon les choix. Pour retrouver la configuration commentée dans cette partie, sélectionnez "Dixon-Coles" et "Coefficient UEFA".
+"""
+
+#%% code id=precalcul_interface
+empty!(RESULTATS)
+resultats_precalcul = calculer_resultats(seed = 1)
+
+#%% code id=interface
+# L'interface est celle du projet (src/interface.jl), et non un second tableau
+# de bord construit spécifiquement pour le compte-rendu.
+serveur_interface = launch(port = 8080)
+HTML("""<div style="position:relative;width:100%;height:666px;overflow:hidden"><iframe src="http://127.0.0.1:8080" title="Interface de simulation" style="position:absolute;top:0;left:0;width:1360px;height:900px;border:0;transform:scale(.74);transform-origin:top left"></iframe></div>""")
+
 #%% code id=resultats
-df = classement_stats(rand(N, ModeleDixonColes(); seed = 1))
-show(df, allrows = true, allcols = true)
+df = resultats_precalcul[("Dixon-Coles", "Coefficient UEFA")]
 
-#%% code id=graphique
-afficher(graphique_chances(df))
+#%% md id=incertitude_intro
+@md raw"""
+### Lire les résultats avec leur incertitude
 
-#%% code id=graphique_quarts
-afficher(graphique_chances(df; etape = :Quart))
+La probabilité affichée pour un club correspond au nombre de titres obtenus sur les 10 000 simulations. Par exemple, 2 000 titres donnent une estimation de 20%. Si on relançait la simulation, ce pourcentage pourrait changer un peu. Nous calculons donc un intervalle de confiance à 95% pour voir la précision de cette estimation.
+
+Nous utilisons l'intervalle de Wilson, qui est plus adapté qu'une approximation normale simple lorsque la probabilité est proche de 0% ou de 100%. Pour une probabilité autour de 20%, avec 10 000 simulations, l'intervalle a une demi-largeur d'environ 0,8 point. Il permet de voir si les écarts entre clubs sont grands par rapport aux variations dues aux tirages.
+
+Cet intervalle concerne seulement l'incertitude due au nombre de simulations. Il ne tient pas compte des choix faits dans le modèle, comme les paramètres, les données utilisées ou la méthode de calcul de la force des clubs. Le tableau ci-dessous montre les cinq meilleures estimations avec leurs intervalles. Tous les résultats restent consultables dans l'interface au-dessus.
+"""
+
+#%% code id=ic_wilson
+# Intervalle de Wilson à 95% pour une proportion estimée par N simulations.
+function ic_wilson(pourcentage::Float64, n::Int64; z = 1.96)
+    p = pourcentage/100
+    denominateur = 1 + z^2/n
+    centre = (p + z^2/(2*n))/denominateur
+    marge = z*sqrt(p*(1 - p)/n + z^2/(4*n^2))/denominateur
+    return (100*(centre - marge), 100*(centre + marge))
+end
+
+ic = [ic_wilson(p, N) for p in df.Vainqueur]
+df.Vainqueur_IC95_bas = round.([x[1] for x in ic], digits = 2)
+df.Vainqueur_IC95_haut = round.([x[2] for x in ic], digits = 2)
+resume_favoris = select(first(sort(df, :Vainqueur, rev = true), 5),
+    :Club, :Vainqueur, :Vainqueur_IC95_bas, :Vainqueur_IC95_haut)
+rename!(resume_favoris,
+    :Vainqueur => "Chance de titre (%)",
+    :Vainqueur_IC95_bas => "Borne basse IC 95 (%)",
+    :Vainqueur_IC95_haut => "Borne haute IC 95 (%)")
+slate_table(resume_favoris)
 
 #%% md id=lecture
 @md raw"""
-**Comment lire le tableau :**
-- `xPoints` : le nombre moyen de points en phase de ligue
-- `Top8`, `Top24`, `Elimine` : les chances (en %) de finir dans les 8 premiers, dans les 24 premiers, ou d'être éliminé dès la phase de ligue
-- `Huitieme`, `Quart`, `Demie`, `Finale`, `Vainqueur` : les chances (en %) d'arriver à cette étape
+Dans cette simulation, **Arsenal et le Bayern sont les deux principaux favoris**, avec environ 21% et 18% de chances de titre. Ces pourcentages restent des estimations calculées à partir de 10 000 simulations. Le club classé premier n'est donc pas assuré de gagner le tournoi. Même pour le favori, le titre est obtenu dans moins d'une simulation sur quatre.
 
-*(Si on relance, les chiffres peuvent un peu bouger selon le nombre de threads de Julia : les valeurs citées ci-dessous sont donc arrondies.)*
-
-**Ce qu'on remarque :**
-
-- **Il y a 4 favoris :** Arsenal (environ 21 %), le Bayern (environ 18 %), le Real Madrid (environ 14 %) et le PSG (environ 11 %). Même le favori gagne moins d'une fois sur 4 : avec les matchs à élimination directe, une mauvaise soirée suffit pour sortir.
-- **C'est le Bayern qui fait le plus de points en phase de ligue (environ 17,8 contre 17,0), mais c'est Arsenal qui gagne le plus souvent.** Arsenal a le meilleur poids de départ (le championnat anglais a un gros coefficient : $F = 122{,}4$ contre $119{,}9$ pour le Bayern), donc il est un peu plus fort dans les matchs à élimination directe. Le Bayern fait sans doute plus de points en phase de ligue grâce à son calendrier. En plus, Arsenal est un peu meilleur aux tirs au but (environ 78,5 % contre 76,1 %).
-- **Finir dans le top 8 aide beaucoup**, parce qu'on évite le barrage. Les gros clubs y arrivent dans 50 à 80 % des cas.
-- **En bas du tableau**, Sabah FC, le LASK et Viking sont éliminés dès la phase de ligue environ 9 fois sur 10.
-- Sur le graphique des quarts, les clubs sont plus proches : beaucoup arrivent souvent en quarts. C'est après que les favoris font la différence.
+Le Bayern obtient davantage de points en phase de ligue, tandis qu'Arsenal remporte plus souvent le tournoi. Ces deux résultats ne mesurent pas la même chose : le titre dépend aussi du tableau et des matchs à élimination directe. Nous ne pouvons pas expliquer cet écart avec un seul paramètre. L'interface permet de regarder les autres étapes et de changer de modèle.
 """
 
 #%% md id=elo_titre
 @md"""
 ## 6. Poids UEFA ou poids Elo ?
 
-On relance exactement la même simulation, mais avec les poids Elo à la place des coefficients UEFA.
+Dans cette partie, nous gardons le modèle Dixon-Coles et nous changeons la façon de calculer la force des clubs. Le diagramme compare les chances de titre des 36 clubs avec les coefficients UEFA et avec Elo. Les barres sont regroupées par club et les clubs sont rangés selon le résultat obtenu avec les coefficients UEFA. Le survol d'une barre affiche sa valeur précise.
 """
 
 #%% code id=elo
-df_elo = classement_stats(rand(N, ModeleDixonColes(), PoidsElo(); seed = 1))
+df_elo = resultats_precalcul[("Dixon-Coles", "Elo")]
 comparaison = innerjoin(df[:, [:Club, :Vainqueur]], df_elo[:, [:Club, :Vainqueur]], on = :Club, renamecols = "_UEFA" => "_Elo")
-first(sort(comparaison, :Vainqueur_Elo, rev = true), 10)
-
-#%% code id=graphique_elo
-afficher(graphique_chances(df_elo))
+sort!(comparaison, :Vainqueur_UEFA, rev = true)
+echart(
+    title = "Probabilité de titre selon les poids des clubs",
+    tooltip = (trigger = "axis", axisPointer = (type = "shadow",)),
+    legend = (data = ["Coefficient UEFA", "Elo"],),
+    grid = (left = 120, right = 35, top = 60, bottom = 55, containLabel = true),
+    xAxis = (type = "value", name = "Chance de titre (%)"),
+    yAxis = (type = "category", data = comparaison.Club, inverse = true),
+    series = [
+        (name = "Coefficient UEFA", type = "bar", data = comparaison.Vainqueur_UEFA),
+        (name = "Elo", type = "bar", data = comparaison.Vainqueur_Elo),
+    ],
+    height = 1100,
+)
 
 #%% md id=elo_remarques
 @md"""
-**Ce qu'on remarque :**
+**On peut remarquer que :**
 
-- Avec Elo, **le Bayern et Arsenal restent en tête** (environ 18 % chacun), mais ils sont presque à égalité.
-- **Manchester City (environ 16 %) et le FC Barcelone (environ 14 %) montent beaucoup.** Leur coefficient UEFA est moyen (il compte les 5 dernières saisons), alors que leur Elo est parmi les plus hauts (2028 et 2024).
-- À l'inverse, **le Real Madrid (environ 7 %) et le PSG (environ 6 %) baissent beaucoup** : leur coefficient UEFA est très bon grâce à leurs résultats passés, mais leur Elo est plus bas.
-- Les petits clubs sont encore plus souvent éliminés en phase de ligue (Sabah FC environ 98 % du temps), car les écarts d'Elo entre les clubs sont plus grands.
+- Avec Elo, **le Bayern et Arsenal restent en tête**, autour de 18% chacun dans l'exécution de référence.
+- **Manchester City et le FC Barcelone montent** dans ce scénario, tandis que le Real Madrid et le PSG baissent. Les coefficients UEFA et Elo résument des historiques et des échelles différents. Cette variation traduit d'abord un changement d'entrée du modèle.
+- Les petits clubs sont plus souvent éliminés avec ces poids Elo, car les écarts de notes initiaux sont plus marqués dans les données utilisées.
 
-**Le choix des poids change beaucoup plus les résultats que le choix du modèle de score** (voir la partie suivante) : c'est la donnée la plus importante du projet.
+Les résultats changent selon la méthode utilisée pour mesurer la force des clubs. Il faut toutefois rester prudent : les notes UEFA et Elo n'ont pas la même échelle. On ne peut donc pas attribuer toutes les différences à la méthode de classement elle-même.
 """
 
 #%% md id=modeles_titre
@@ -197,17 +224,18 @@ afficher(graphique_chances(df_elo))
 """
 
 #%% code id=modeles
-afficher(comparaison_modeles(N; seed = 1))
+tableaux_comparaison = DataFrame[]
+for nom_modele in NOMS_MODELES
+    tableau = select(resultats_precalcul[(nom_modele, "Coefficient UEFA")], :Club, :Vainqueur)
+    rename!(tableau, :Vainqueur => Symbol(nom_modele))
+    push!(tableaux_comparaison, tableau)
+end
+df_comparaison_modeles = reduce((gauche, droite) -> innerjoin(gauche, droite; on = :Club), tableaux_comparaison)
+slate_table(sort(df_comparaison_modeles, Symbol("Dixon-Coles"), rev = true))
 
 #%% md id=modeles_remarques
 @md"""
-**Ce qu'on remarque :**
-
-- **Les 4 modèles donnent le même classement** : Arsenal, Bayern, Real Madrid, PSG, puis Inter, City et Liverpool. Les différences entre modèles sont petites (au plus 2 à 3 points).
-- **Dixon-Coles est très proche de Poisson**, ce qui est normal : il ne change que les petits scores. Il donne un peu plus de chances à Arsenal (environ 21 %).
-- Avec la **binomiale négative**, les favoris gagnent un peu moins souvent (Arsenal environ 20 %) : les scores varient plus, donc il y a plus de surprises.
-- C'est avec la **Poisson bivariée** que les favoris gagnent le moins (Arsenal environ 19 %) : les buts « en commun » sont les mêmes pour les deux équipes, et la partie qui dépend de la force est plus petite ($\mu = 1$), donc l'écart de buts dépend moins de la force des clubs.
-- Donc **le choix du modèle ne change pas grand-chose** au résultat final.
+Le tableau compare les quatre modèles avec leurs paramètres par défaut. On voit ainsi comment les résultats changent selon le modèle choisi. Cependant, les paramètres ne sont pas les mêmes, notamment $\mu$. Il est donc difficile de savoir si les écarts viennent du modèle ou de ses paramètres. Les probabilités sont à regarder avec leur incertitude, pas seulement selon le classement des clubs.
 """
 
 #%% md id=mu_titre
@@ -223,11 +251,9 @@ end
 
 #%% md id=mu_remarques
 @md raw"""
-**Ce qu'on remarque :**
+Quand $\mu$ augmente, le nombre moyen de buts augmente aussi. Cela ne signifie pas seulement qu'il y aura moins de matchs nuls et moins de tirs au but. Les chances de victoire et la variabilité des scores changent également.
 
-- Les 3 favoris restent les mêmes quel que soit $\mu$ (Arsenal, Bayern, Real Madrid).
-- Avec plus de buts, les meilleurs clubs gagnent un peu plus souvent, car il y a moins de matchs nuls et donc moins de tirs au but (où tout peut arriver). Par exemple, Arsenal passe d'environ 19 % à 22 % et le Bayern d'environ 18,5 % à 20 % quand $\mu$ passe de 1 à 1,5.
-- Mais l'effet reste petit (2 à 3 points), donc ce n'est pas grave si $\mu$ n'est pas réglé parfaitement.
+Les valeurs de $\mu$ sont choisies à la main. Cette comparaison montre donc comment les résultats réagissent à ce choix, mais elle ne permet pas de dire quelle valeur est la meilleure.
 """
 
 #%% md id=n_titre
@@ -243,33 +269,58 @@ end
 
 #%% md id=n_remarques
 @md raw"""
-On a relancé avec 1 000, 10 000 et 50 000 simulations pour comparer.
+On compare les résultats obtenus avec 1 000, 10 000 et 50 000 simulations. Plus le nombre de simulations augmente, plus la fréquence estimée varie peu d'une exécution à l'autre. Pour une probabilité proche de 20%, l'erreur-type et la marge approximative à 95% sont :
 
-L'erreur faite en estimant une probabilité $p$ avec $n$ essais est d'environ $\sqrt{p(1-p)/n}$. Pour $p = 0{,}2$ :
+| $n$ | Erreur-type | Demi-largeur approximative d'un IC à 95% |
+|---|---|---|
+| 1 000 | 1,26 point | 2,47 points |
+| 10 000 | 0,40 point | 0,78 point |
+| 50 000 | 0,18 point | 0,35 point |
 
-| $n$ | erreur |
-|---|---|
-| 1 000 | environ 1,3 point |
-| 10 000 | environ 0,4 point |
-| 50 000 | environ 0,2 point |
+L'erreur-type indique la variation attendue autour de la fréquence estimée. Pour obtenir une marge à 95%, on la multiplie environ par 1,96. Avec 10 000 simulations et une probabilité proche de 20%, cette marge est d'environ ±0,8 point. Les intervalles de Wilson présentés plus haut donnent une estimation plus adaptée lorsque la probabilité est proche de 0% ou de 100%.
 
-**Ce qu'on remarque :** on retrouve bien ça. Avec 1 000 simulations, les chiffres peuvent s'écarter d'environ 1 point des valeurs avec 50 000 simulations (par exemple le Real Madrid est à environ 14,6 % au lieu de 13,3 %), ce qui est trop imprécis pour départager des clubs proches. Entre 10 000 et 50 000, les chiffres ne bougent presque plus (moins de 0,5 point). **10 000 simulations suffisent** : l'erreur (0,4 point) est bien plus petite que les écarts entre les clubs.
+Ces calculs concernent seulement les variations dues aux simulations. Ils ne prennent pas en compte l'incertitude sur les poids des clubs, les taux de buts, l'avantage du terrain, les tirs au but ou le choix du modèle.
+"""
+
+#%% md id=validation
+@md raw"""
+## 10. Le modèle a-t-il été validé sur des matchs réels ?
+
+Nous n'avons pas encore vérifié le modèle sur des matchs réels. Les valeurs de $\mu$, $\rho$, l'avantage à domicile, les gains UEFA et $K = 40$ sont définis dans le code. Elles ne sont pas estimées à partir de résultats historiques. La comparaison porte donc sur les résultats des simulations, pas sur la capacité du modèle à prévoir des matchs réels.
+
+Pour vérifier cette capacité, il faudrait utiliser des saisons déjà jouées. On pourrait régler les paramètres sur les saisons précédentes, puis comparer les prévisions aux résultats d'une saison qui n'a pas servi au réglage. Le score de Brier ou la log-vraisemblance permettraient de comparer les probabilités prévues aux matchs observés. Il faudrait faire cette comparaison pour les différents modèles et pour les deux méthodes de calcul de la force.
+
+La source et la date de mise à jour des trois fichiers CSV ne sont pas indiquées dans le dépôt. Il faudrait les ajouter pour savoir d'où viennent les données. Il faut aussi garder en tête que les notes UEFA et Elo n'ont pas la même échelle. Comme elles influencent directement les nombres moyens de buts, leur comparaison reste difficile tant que ces échelles ne sont pas ajustées.
 """
 
 #%% md id=conclusion
 @md raw"""
-## 10. Conclusion
+## 11. Conclusion
 
-En simulant 10 000 fois la Ligue des champions, on a pu estimer les chances de chaque club à chaque étape. D'après nos simulations (modèle de Dixon-Coles, poids UEFA), **Arsenal est le favori avec environ 21 % de chances**, devant le Bayern (environ 18 %), le Real Madrid (environ 14 %) et le PSG (environ 11 %).
+Nous avons simulé cette édition de la Ligue des champions 10 000 fois. Dans la configuration de référence (Dixon-Coles avec les poids UEFA), **Arsenal et le Bayern sont les principaux favoris**, avec environ 21% et 18% de chances de gagner le tournoi. Ces résultats dépendent des hypothèses du modèle et comportent une incertitude liée aux simulations.
 
-- Les résultats sont **stables** quand on change de modèle de score ou de nombre de buts (2 à 3 points au plus), et 10 000 simulations donnent une bonne précision.
-- En revanche, **le choix de la force de départ compte beaucoup** : avec le classement Elo, le Bayern et Arsenal sont à égalité, Manchester City et le Barça passent devant le Real Madrid et le PSG.
-- Même le favori gagne moins d'une fois sur 4 : en Ligue des champions, il y a beaucoup de hasard.
+- Avec 10 000 simulations, une probabilité proche de 20% a une marge d'environ ±0,8 point à 95%.
+- Les résultats changent quand on modifie le modèle de score ou la méthode utilisée pour calculer la force des clubs. Comme les échelles UEFA et Elo ne sont pas les mêmes, cette comparaison ne permet pas encore de séparer leurs effets.
+- Même les équipes les mieux classées ont moins d'une chance sur quatre de gagner le tournoi. Les matchs à élimination directe laissent une place importante au hasard.
 
 **Les limites de notre projet :**
-- la force d'un club ne dépend que de ses résultats dans la compétition : on ne prend pas en compte les blessures, l'effectif ou le championnat national ;
-- les départages de la phase de ligue sont simplifiés (points, différence de buts, buts marqués), le vrai règlement a plus de critères ;
-- certains paramètres ($\mu$, $\rho$, l'avantage à domicile de 1,2, les points et bonus UEFA, le $K = 40$ d'Elo) ont été choisis à la main, on ne les a pas calculés à partir de vrais matchs.
+- les poids de départ proviennent de coefficients UEFA ou Elo, puis évoluent avec les résultats simulés. Le modèle n'intègre pas la forme récente, les effectifs, les blessures ou les absences;
+- les critères de départage sont simplifiés. En cas d'égalité parfaite sur les trois critères utilisés, l'ordre du dictionnaire intervient;
+- les paramètres ($\mu$, $\rho$, l'avantage à domicile de 1,2, les gains et bonus UEFA, $K = 40$) ne sont pas ajustés sur des matchs historiques;
+- l'incertitude sur la probabilité de réussite aux tirs au but n'est pas intégrée;
+- l'intervalle de confiance présenté mesure l'erreur de Monte-Carlo seulement. Il ne valide pas les hypothèses statistiques ni la qualité prédictive du simulateur.
+
+Pour aller plus loin, nous pourrions tester le modèle sur plusieurs éditions déjà jouées, puis ajuster ses paramètres et vérifier si les probabilités prévues correspondent aux résultats observés.
+"""
+
+#%% md id=references
+@md"""
+## 12. Références
+
+- DIXON M.-J. et COLES S.-G., « Modelling Association Football Scores and Inefficiencies in the Football Betting Market », *Journal of the Royal Statistical Society: Series C (Applied Statistics)*, vol. 46(2), 1997, p. 265-280. 
+- ELO A.-E., « The Rating of Chessplayers, Past and Present », Arco Publishing, 1978.
+- KARLIS D. et NTZOUFRAS I., « Analysis of sports data by using bivariate Poisson models », *Journal of the Royal Statistical Society: Series D (The Statistician)*, vol. 52(3), 2003, p. 381-393.
+- MAHER M.-J., « Modelling association football scores », *Statistica Neerlandica*, vol. 36(3), 1982, p.109-118.
 """
 
 # ╔═╡ Slate.config · per-notebook settings (Settings panel)
