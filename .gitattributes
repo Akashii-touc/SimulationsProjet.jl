@@ -1,0 +1,3 @@
+# Fins de ligne LF pour le code Julia : sous Windows, KaimonSlate ne reconnaît pas les cellules @md"""…""" en CRLF
+*.jl text eol=lf
+*.toml text eol=lf
