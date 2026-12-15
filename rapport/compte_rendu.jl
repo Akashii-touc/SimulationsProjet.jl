@@ -235,7 +235,7 @@ slate_table(sort(df_comparaison_modeles, Symbol("Dixon-Coles"), rev = true))
 
 #%% md id=modeles_remarques
 @md"""
-Le tableau compare les quatre modèles avec leurs paramètres par défaut. On voit ainsi comment les résultats changent selon le modèle choisi. Cependant, les paramètres ne sont pas les mêmes, notamment $\mu$. Il est donc difficile de savoir si les écarts viennent du modèle ou de ses paramètres. Les probabilités sont à regarder avec leur incertitude, pas seulement selon le classement des clubs.
+Le tableau compare les quatre modèles avec leurs paramètres par défaut. On voit ainsi comment les résultats changent selon le modèle choisi. Cependant, les paramètres ne sont pas les mêmes, notamment μ. Il est donc difficile de savoir si les écarts viennent du modèle ou de ses paramètres. Les probabilités sont à regarder avec leur incertitude, pas seulement selon le classement des clubs.
 """
 
 #%% md id=mu_titre
